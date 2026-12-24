@@ -1,4 +1,5 @@
 import asyncio
+from uuid import uuid4
 
 import pytest
 
@@ -65,6 +66,22 @@ async def test_cached_tokens_are_recorded(pool):
     usage = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 64}}
     await ledger.record(SCOPE, "llama", "local", usage, 10, paid=False)
     assert (await ledger.summary())[0]["cached_tokens"] == 64
+
+
+async def test_team_cache_reuse_counts_only_open_model_calls(pool):
+    # Muse's own prompt cache isn't the team's KV cache: the dashboard divides by Llama's prompt.
+    async with pool.connection() as conn:
+        await conn.execute("TRUNCATE usage")
+    ledger = Ledger(pool, cap_usd=1.0, input_price_per_m=0, output_price_per_m=0)
+    rid = uuid4()
+    await ledger.record(SCOPE, "llama", "local_memory",
+                        {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 64}},
+                        10, paid=False, request_id=rid)
+    await ledger.record(SCOPE, "muse", "escalate_compact",
+                        {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 80}},
+                        10, paid=True, request_id=rid)
+    [row] = (await ledger.requests(["escalate_compact"]))["by_user_route"]
+    assert (row["llama_prompt_tokens"], row["cached_tokens"]) == (100, 64)
 
 
 def test_worst_case_is_an_upper_bound_for_code():
