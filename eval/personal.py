@@ -56,6 +56,10 @@ def saved() -> None:
         ("escalate_pages", "pages"),
     ]:
         path = ROOT / f"results/runs/raw/swebench_{run}_full1-swebench-{run}.jsonl"
+        # Only the full and compact paired runs ship in the public checkout.
+        if mode == "pages" and not path.is_file():
+            print("Skipping optional raw-page comparison (local run unavailable).")
+            continue
         for line in path.read_text().splitlines():
             r = json.loads(line)
             if mode == "baseline" and r["muse_completion_tokens"] >= 262144:

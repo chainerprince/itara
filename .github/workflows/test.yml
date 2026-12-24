@@ -20,11 +20,13 @@ jobs:
     env:
       ITARA_REQUIRE_DB: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: "3.13"
       - run: uv sync --locked
       - run: uv run --locked pytest -q
       - run: uv run --locked python -m eval.personal
+      - run: uv run --locked python -m eval.personal --sessions results/personal/qwen-3b.jsonl
+      - run: uv run --locked python -m eval.personal --sessions results/personal/qwen-7b.jsonl
       - run: bash -n scripts/personal.sh
