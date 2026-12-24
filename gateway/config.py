@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     # Send every question to Muse with the team's memory summaries, with no gate: the most
     # accurate setting measured (`itara up --mode accurate`). Overrides gate_path.
     always_escalate: bool = False
+    memory_only: bool = False  # deterministic indexing, no chat requests
     # Answer every request with the open model and team memory, tool calls included: nothing
     # is sent to Muse (`itara up --mode local`). Overrides gate_path.
     never_escalate: bool = False

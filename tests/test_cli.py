@@ -43,3 +43,24 @@ def test_up_modes_set_the_gateway(monkeypatch):
     monkeypatch.delenv("GATE_PATH")
     cli.main(["up", "--no-docker", "--mode", "local"])
     assert os.environ["NEVER_ESCALATE"] == "1"
+
+
+def test_absolute_tree_and_symlink(tmp_path):
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "main.py").write_text("pass")
+    (tmp_path / "link.py").symlink_to(tmp_path / "a/main.py")
+    files = collect([str(tmp_path), str(tmp_path / "b/main.py")])
+    assert [label.split("@")[0] for label, _ in files] == ["a/main.py", "b/main.py"]
+
+
+def test_preview_tracked_files_only(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    for name in ("source.py", "local.json", ".hidden.md"):
+        (tmp_path / name).write_text("ok")
+    subprocess.run(["git", "add", "source.py", ".hidden.md"], check=True)
+    main(["memory", "add", ".", "--tracked", "--dry-run"])
+    assert capsys.readouterr().out.split("@")[0] == "source.py"

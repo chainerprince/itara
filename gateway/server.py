@@ -28,12 +28,25 @@ from cache.lmcache import cache_scope, scoped_body, with_memory
 from gateway.accounting import Ledger, SpendCapExceeded
 from gateway.auth import Principal, Principals
 from gateway.config import Settings
-from gateway.gate import (ESCALATIONS, FEATURES, CascadeGate, LearnedGate, Route,
-                          draft_confidence, estimated_prompt_tokens, gate_features, has_tools,
-                          is_code, load_gate, rule_gate)
+from gateway.gate import (
+    ESCALATIONS,
+    FEATURES,
+    CascadeGate,
+    LearnedGate,
+    Route,
+    draft_confidence,
+    estimated_prompt_tokens,
+    gate_features,
+    has_tools,
+    is_code,
+    load_gate,
+    rule_gate,
+)
 from gateway.llm import ChatClient
+from itara.search import Search, render
 from memory.compress import ingest
-from memory.store import MemoryStore, Scope, default_embedder
+from memory.outline import index
+from memory.store import MemoryStore, Scope, default_embedder, source_path
 
 DASHBOARD = Path(__file__).parent.parent / "dashboard"
 # The gateway request every model call belongs to, so the ledger can group a question's
@@ -54,12 +67,24 @@ class Services:
     gate: LearnedGate | CascadeGate | None = None  # None: the rule-based gate
     always_escalate: bool = False  # every question to Muse with memory summaries, no gate
     never_escalate: bool = False   # every question to the open model with memory, no gate
+    memory_only: bool = False
     # One limit for the whole process, so concurrent ingests can't multiply it.
-    ingest_limit: asyncio.Semaphore | None = field(init=False, default=None)
+    ingest_limit: asyncio.Semaphore = field(init=False)
+    # Fixed-size stripes serialize replace/remove on the same path without leaking locks.
+    source_locks: list[asyncio.Lock] = field(default_factory=lambda: [asyncio.Lock() for _ in range(128)])
+
+    def source_lock(self, scope: Scope, source: str | None, private: bool):
+        if not source:
+            return nullcontext()
+        key = (scope.team_id, scope.user_id if private else None, source_path(source))
+        return self.source_locks[hash(key) % len(self.source_locks)]
 
     def __post_init__(self) -> None:
-        if self.ingest_concurrency > 1:
-            self.ingest_limit = asyncio.Semaphore(self.ingest_concurrency)
+        if self.never_escalate and self.always_escalate:
+            raise ValueError("ALWAYS_ESCALATE and NEVER_ESCALATE conflict")
+        if self.ingest_concurrency < 1:
+            raise ValueError("ingest_concurrency must be positive")
+        self.ingest_limit = asyncio.Semaphore(self.ingest_concurrency)
 
 
 async def build_services(settings: Settings) -> tuple[Services, AsyncConnectionPool]:
@@ -85,6 +110,7 @@ async def build_services(settings: Settings) -> tuple[Services, AsyncConnectionP
               else None),
         always_escalate=settings.always_escalate,
         never_escalate=settings.never_escalate,
+        memory_only=settings.memory_only,
     )
     if isinstance(services.gate, CascadeGate) and settings.gate_threshold is not None:
         services.gate.threshold = settings.gate_threshold
@@ -122,6 +148,28 @@ def route_override(request: Request, principal: Principal) -> Route | None:
     return Route(value)
 
 
+def validate_chat(body: dict) -> None:
+    messages = body.get("messages") if isinstance(body, dict) else None
+    if not isinstance(messages, list) or not messages:
+        raise HTTPException(400, "Request body needs a nonempty messages list")
+    for message in messages:
+        if not isinstance(message, dict) or not isinstance(message.get("role"), str):
+            raise HTTPException(400, "Each message needs a role")
+        content = message.get("content")
+        if isinstance(content, list):
+            if any(not isinstance(p, dict) or not isinstance(p.get("text", ""), str)
+                   for p in content):
+                raise HTTPException(400, "Invalid content parts")
+        elif content is not None and not isinstance(content, str):
+            raise HTTPException(400, "Invalid message content")
+    for name in ("n", "max_tokens", "max_completion_tokens"):
+        value = body.get(name)
+        if value is not None and (type(value) is not int or value < 1):
+            raise HTTPException(400, f"{name} must be a positive integer")
+    if body.get("stream_options") is not None and not isinstance(body["stream_options"], dict):
+        raise HTTPException(400, "Invalid stream_options")
+
+
 def last_user_text(messages: list[dict]) -> str:
     for message in reversed(messages):
         if message.get("role") == "user":
@@ -132,7 +180,7 @@ def last_user_text(messages: list[dict]) -> str:
     return ""
 
 
-def as_sse(response: dict) -> StreamingResponse:
+def as_sse(response: dict, include_usage: bool = False) -> StreamingResponse:
     """Replay a complete response as a one-chunk stream."""
     choices = []
     for choice in response.get("choices", []):
@@ -147,6 +195,9 @@ def as_sse(response: dict) -> StreamingResponse:
 
     def events():
         yield f"data: {json.dumps(chunk)}\n\n"
+        if include_usage:
+            usage_chunk = {**chunk, "choices": [], "usage": response.get("usage")}
+            yield f"data: {json.dumps(usage_chunk)}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")
@@ -190,7 +241,9 @@ def create_app(services: Services | None = None) -> FastAPI:
         )
 
     @app.get("/v1/models")
-    async def models():
+    async def models(request: Request):
+        if request.app.state.services.memory_only:
+            return {"object": "list", "data": []}
         return {"object": "list", "data": [{"id": "itara", "object": "model"}]}
 
     async def prepare(s: Services, scope, route: Route, body: dict, hits: list) -> dict:
@@ -234,7 +287,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             latency_ms = response.pop("_replayed_latency_ms", None)
             if latency_ms is None:
                 latency_ms = int((time.monotonic() - start) * 1000)
-            await s.ledger.record(scope, client.model, route, response.get("usage", {}),
+            await s.ledger.record(scope, client.model, route, response.get("usage") or {},
                                   latency_ms, paid=paid, estimate_usd=estimate,
                                   request_id=REQUEST_ID.get())
         return response
@@ -263,14 +316,21 @@ def create_app(services: Services | None = None) -> FastAPI:
         s: Services = request.app.state.services
         principal = await principal_of(request)
         scope = principal.scope
+        if s.memory_only:
+            raise HTTPException(403, "Memory-only mode has no chat backend")
         REQUEST_ID.set(uuid4())
-        body = await request.json()
-        if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
-            raise HTTPException(400, "Request body needs a messages list")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Invalid JSON") from None
+        validate_chat(body)
+        route = route_override(request, principal)
+        if route in ESCALATIONS and s.never_escalate:
+            raise HTTPException(403, "Local mode forbids escalation")
 
         question = last_user_text(body["messages"])
         hits = await s.store.search(scope, question)
-        if has_tools(body):
+        if has_tools(body) and route is None:
             # Agents skip the gate (it learned to judge plain answers, not tool calls) but still
             # get team memory: from Muse, or from the open model in local mode.
             if s.never_escalate:
@@ -279,7 +339,6 @@ def create_app(services: Services | None = None) -> FastAPI:
                 route = Route.ESCALATE_COMPACT if hits else Route.PASSTHROUGH
             response = await answer(s, scope, route, body, hits)
         else:
-            route = route_override(request, principal)
             if route is None and s.always_escalate:
                 route = Route.ESCALATE_COMPACT
             if route is None and s.never_escalate:
@@ -304,10 +363,22 @@ def create_app(services: Services | None = None) -> FastAPI:
         if route != Route.PASSTHROUGH:  # how much team memory the answer drew on
             headers["X-Gateway-Memory-Hits"] = str(len(hits))
         if body.get("stream"):
-            sse = as_sse(response)
+            sse = as_sse(response, (body.get("stream_options") or {}).get("include_usage", False))
             sse.headers.update(headers)
             return sse
         return JSONResponse(response, headers=headers)
+
+    @app.post("/v1/memory/search")
+    async def search_memory(item: Search, request: Request):
+        """Search visible summaries or original pages without invoking a chat model."""
+        scope = (await principal_of(request)).scope
+        store = request.app.state.services.store
+        hits = await store.search(scope, item.query, k=item.limit,
+                                  kind="page" if item.kind == "page" else "summary")
+        if item.kind == "implementation":
+            pages = {p.parent_id: p for p in await store.pages(scope, [h.id for h in hits])}
+            hits = [pages[h.id] for h in hits if h.id in pages]
+        return {"context": render(hits, item.max_chars)}
 
     @app.post("/v1/memory")
     async def add_memory(item: MemoryIn, request: Request):
@@ -316,11 +387,17 @@ def create_app(services: Services | None = None) -> FastAPI:
         scope = (await principal_of(request)).scope
         request_id = uuid4()
         start = time.monotonic()
-        ids, usages, fallbacks, reused = await ingest(s.store, s.llama, scope, item.text,
-                                                      source=item.source, private=item.private,
-                                                      limit=s.ingest_limit)
-        replaced = (await s.store.delete_source(scope, item.source, item.private, keep=ids)
-                    if item.replace and item.source else [])
+        async with s.source_lock(scope, item.source, item.private):
+            if s.memory_only:
+                ids, reused, removed = await index(
+                    s.store, scope, item.text, item.source, item.private, item.replace)
+                return {"ids": [str(i) for i in ids], "fallback_pages": 0,
+                        "reused_pages": reused, "replaced_sources": removed}
+            ids, usages, fallbacks, reused = await ingest(
+                s.store, s.llama, scope, item.text, source=item.source, private=item.private,
+                limit=s.ingest_limit)
+            replaced = (await s.store.delete_source(scope, item.source, item.private, keep=ids)
+                        if item.replace and item.source else [])
         # Wall time per call: with concurrent ingest that's throughput, not one call's latency.
         latency_ms = int((time.monotonic() - start) * 1000) // max(1, len(usages))
         for page_usage in usages:  # compression is local work the team pays for once
@@ -334,7 +411,8 @@ def create_app(services: Services | None = None) -> FastAPI:
         """Forget a source (its summaries and pages) from the caller's team or private memory."""
         s: Services = request.app.state.services
         scope = (await principal_of(request)).scope
-        return {"deleted_sources": await s.store.delete_source(scope, source, private)}
+        async with s.source_lock(scope, source, private):
+            return {"deleted_sources": await s.store.delete_source(scope, source, private)}
 
     @app.get("/v1/usage")
     async def usage(request: Request):
@@ -347,7 +425,8 @@ def create_app(services: Services | None = None) -> FastAPI:
         return {"spent_usd": await s.ledger.spent(), "cap_usd": s.ledger.cap_usd,
                 "muse_model": s.muse.model, "muse_is_standin": s.muse_is_standin,
                 "llama_model": s.llama.model, "llama_backend": s.llama_backend,
-                "gate": ("always escalate" if s.always_escalate
+                "gate": ("memory only" if s.memory_only
+                         else "always escalate" if s.always_escalate
                          else "never escalate" if s.never_escalate
                          else type(s.gate).__name__ if s.gate else "rule"),
                 # The KV cache key each team's shared memory is cached under (cache/lmcache.py).

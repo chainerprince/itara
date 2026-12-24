@@ -1,11 +1,14 @@
 import hashlib
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 import psycopg
 import pytest
 from pgvector.psycopg import register_vector_async
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
 
 ADMIN_URL = os.environ.get("TEST_ADMIN_URL", "postgresql://postgres:postgres@localhost:5432/postgres")
@@ -26,20 +29,24 @@ def fake_embed(texts: list[str]) -> list[list[float]]:
 
 @pytest.fixture(scope="session")
 async def pool():
-    """A fresh gateway_test database with the schema applied."""
+    """Only remove the disposable database this session created."""
     try:
         admin = psycopg.connect(ADMIN_URL, autocommit=True)
     except psycopg.OperationalError:
+        if os.getenv("ITARA_REQUIRE_DB"):
+            raise
         pytest.skip("Postgres not running (docker compose up -d)")
+    name = f"gateway_test_{uuid4().hex}"
+    url = make_conninfo(TEST_URL, dbname=name)
     with admin:
-        admin.execute("DROP DATABASE IF EXISTS gateway_test WITH (FORCE)")
-        admin.execute("CREATE DATABASE gateway_test")
-    with psycopg.connect(TEST_URL, autocommit=True) as conn:
-        conn.execute(SCHEMA.read_text())
-    pool = AsyncConnectionPool(TEST_URL, open=False, configure=register_vector_async)
-    await pool.open()
-    yield pool
-    await pool.close()
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            with psycopg.connect(url, autocommit=True) as conn:
+                conn.execute(SCHEMA.read_text())
+            async with AsyncConnectionPool(url, configure=register_vector_async) as pool:
+                yield pool
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
 
 
 class FakeModel:

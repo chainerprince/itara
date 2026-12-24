@@ -73,7 +73,8 @@ def parse_compression(text: str) -> tuple[str, list[str]]:
         lines = cleaned.split("\n")
         cleaned = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
     data = json.loads(cleaned)
-    return data.get("summary", ""), data.get("keywords", [])
+    keywords = data.get("keywords")
+    return data.get("summary", ""), keywords if isinstance(keywords, list) else []
 
 
 async def compress(llm: ChatClient, page: str, source: str | None = None,
@@ -100,10 +101,10 @@ async def compress(llm: ChatClient, page: str, source: str | None = None,
             "max_tokens": 512,
             "response_format": {"type": "json_object"},
         })
-        usages.append(response.get("usage", {}))
+        usages.append(response.get("usage") or {})
         try:
             summary, keywords = parse_compression(response["choices"][0]["message"]["content"])
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, KeyError, IndexError, TypeError):
             continue
         if isinstance(summary, str) and summary.strip():
             return summary, [k for k in keywords if isinstance(k, str)], usages, False

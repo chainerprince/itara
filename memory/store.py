@@ -7,6 +7,7 @@ the caller's team and user, so Postgres only returns rows that caller may read.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -37,6 +38,14 @@ class Memory:
     content: str
     keywords: list[str]
     token_count: int
+
+
+VERSION_SUFFIX = r"@[^@/.]+$"
+
+
+def source_path(source: str) -> str:
+    """Strip a version suffix while retaining scoped packages and names like a@b.md."""
+    return re.sub(VERSION_SUFFIX, "", source)
 
 
 def estimate_tokens(text: str) -> int:
@@ -127,31 +136,61 @@ class MemoryStore:
         """
         owner = scope.user_id if private else None
         summary_vec, page_vec = await self._vectors([summary, page])
+        try:
+            async with self.scoped(scope) as conn:
+                return await self._insert(conn, scope, owner, source, summary, keywords, page,
+                                          content_hash, summary_vec, page_vec)
+        except UniqueViolation:  # stored meanwhile by another process; this one rolled back
+            existing = await self.summary_of_page(scope, content_hash, private)
+            if existing is None:
+                raise
+            return existing
+
+    @staticmethod
+    async def _insert(conn, scope, owner, source, summary, keywords, page, digest,
+                      summary_vec, page_vec) -> UUID:
         insert = """
             INSERT INTO memories (team_id, owner_id, kind, parent_id, source, content, keywords,
                                   token_count, embedding, content_hash)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
         """
-        try:
-            async with self.scoped(scope) as conn:
-                cur = await conn.execute(
-                    insert,
-                    (scope.team_id, owner, "summary", None, source, summary, keywords,
-                     estimate_tokens(summary), summary_vec, None),
-                )
-                (summary_id,) = await cur.fetchone()
-                await conn.execute(
-                    insert,
-                    (scope.team_id, owner, "page", summary_id, source, page, keywords,
-                     estimate_tokens(page), page_vec, content_hash),
-                )
-        except UniqueViolation:  # stored meanwhile by another process; this one rolled back
-            existing = await self.summary_of_page(scope, content_hash, private)
-            if existing is None:
-                raise
-            return existing
+        cur = await conn.execute(insert, (
+            scope.team_id, owner, "summary", None, source, summary, keywords,
+            estimate_tokens(summary), summary_vec, None))
+        (summary_id,) = await cur.fetchone()
+        await conn.execute(insert, (
+            scope.team_id, owner, "page", summary_id, source, page, keywords,
+            estimate_tokens(page), page_vec, digest))
         return summary_id
+
+    async def index_pages(self, scope: Scope, source: str | None, private: bool,
+                          pages: list[tuple[str, str, str]], replace: bool
+                          ) -> tuple[list[UUID], int, list[str]]:
+        """Atomically index a file. Reuse old rows and batch missing embeddings."""
+        owner = scope.user_id if private else None
+        hashes = [digest for digest, _, _ in pages]
+        async with self.scoped(scope) as conn:
+            # Serialize versions of this file, including across gateway processes.
+            key = repr((scope.team_id, owner, source_path(source or "")))
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
+            cur = await conn.execute(
+                "SELECT content_hash, parent_id FROM memories WHERE kind = 'page'"
+                " AND owner_id IS NOT DISTINCT FROM %s AND content_hash = ANY(%s)",
+                (owner, hashes))
+            ids = dict(await cur.fetchall())
+            new = {h: (s, p) for h, s, p in pages if h not in ids}
+            items = list(new.items())
+            for start in range(0, len(items), 16):
+                batch = items[start:start + 16]
+                vectors = iter(await self._vectors([t for _, pair in batch for t in pair]))
+                for digest, (summary, page) in batch:
+                    ids[digest] = await self._insert(conn, scope, owner, source, summary, [], page,
+                                                     digest, next(vectors), next(vectors))
+            ordered = [ids[h] for h in hashes]
+            removed = (await self._delete(conn, source, owner, ordered)
+                       if replace and source else [])
+            return ordered, len(pages) - len(new), removed
 
     async def summary_of_page(self, scope: Scope, content_hash: str,
                               private: bool = False) -> UUID | None:
@@ -173,16 +212,19 @@ class MemoryStore:
         source instead (the same name before any "@", as in path@hash) except those summaries:
         memory then holds only the current version.
         """
-        match = ("regexp_replace(source, '@[^@]*$', '') = %(path)s AND NOT id = ANY(%(keep)s)"
-                 if keep is not None else "source = %(source)s")
         async with self.scoped(scope) as conn:
-            cur = await conn.execute(
-                f"DELETE FROM memories WHERE kind = 'summary' AND {match}"
-                " AND owner_id IS NOT DISTINCT FROM %(owner)s RETURNING source",
-                {"source": source, "path": source.rsplit("@", 1)[0], "keep": keep or [],
-                 "owner": scope.user_id if private else None},
-            )
-            return sorted({row[0] for row in await cur.fetchall()})
+            return await self._delete(conn, source, scope.user_id if private else None, keep)
+
+    @staticmethod
+    async def _delete(conn, source, owner, keep) -> list[str]:
+        match = ("regexp_replace(source, %(suffix)s, '') = %(path)s AND NOT id = ANY(%(keep)s)"
+                 if keep is not None else "source = %(source)s")
+        cur = await conn.execute(
+            f"DELETE FROM memories WHERE kind = 'summary' AND {match}"
+            " AND owner_id IS NOT DISTINCT FROM %(owner)s RETURNING source",
+            {"source": source, "path": source_path(source), "suffix": VERSION_SUFFIX,
+             "keep": keep or [], "owner": owner})
+        return sorted({row[0] for row in await cur.fetchall()})
 
     async def search(
         self, scope: Scope, text: str, k: int = 5, max_distance: float = 0.5,

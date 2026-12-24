@@ -3,10 +3,10 @@ import pytest
 
 from gateway.accounting import Ledger
 from gateway.auth import Principals
+from gateway.gate import CONFIDENCE_FEATURES, FEATURES, CascadeGate
 from gateway.server import Services, create_app
 from memory.store import MemoryStore, Scope
 from tests.conftest import FakeModel, fake_embed
-from gateway.gate import CONFIDENCE_FEATURES, FEATURES, CascadeGate
 from tests.test_gate import constant_gate
 
 
@@ -346,3 +346,83 @@ async def test_muse_gets_summaries_for_code_and_pages_for_docs(gateway):
     sent = services.muse.requests[0]["messages"][0]["content"]
     assert "deploy() in ship.py" in sent and "push('frontend')" not in sent  # code: summary
     assert "Thursdays at 10:00" in sent and "deploys from main" not in sent  # doc: raw page
+
+
+@pytest.mark.parametrize("bad", [{"n": -1}, {"max_tokens": 0}, {"max_completion_tokens": "9"},
+                                  {"messages": [None]}, {"stream_options": "yes"}])
+async def test_invalid_request_rejected_before_any_model(gateway, bad):
+    client, services = gateway
+    response = await client.post("/v1/chat/completions", json={**chat("hi"), **bad})
+    assert response.status_code == 400
+    assert not services.llama.requests and not services.muse.requests
+
+
+async def test_local_blocks_paid_admin_override(gateway):
+    client, services = gateway
+    services.never_escalate = True
+    response = await client.post("/v1/chat/completions", json=chat("hi"),
+                                 headers={**services.keys["admin"],
+                                          "X-Gateway-Route": "escalate_compact"})
+    assert response.status_code == 403
+    assert not services.muse.requests
+
+
+async def test_stream_includes_requested_usage(gateway):
+    import json
+    client, _ = gateway
+    r = await client.post("/v1/chat/completions",
+                          json=chat("hi", stream=True, stream_options={"include_usage": True}))
+    chunk, usage, end = [line[6:] for line in r.text.splitlines() if line.startswith("data: ")]
+    assert "usage" not in json.loads(chunk)
+    assert json.loads(usage)["choices"] == []
+    assert json.loads(usage)["usage"]["total_tokens"] == 110
+    assert end == "[DONE]"
+
+
+async def test_scoped_search_no_generation(gateway):
+    client, services = gateway
+    services.memory_only = True
+    body = {"source": "pkg/thing.py@ab23", "private": True, "replace": True,
+            "text": "class Thing:\n    async def frobnicate(self, num=42):\n        return num + 100"}
+    added = (await client.post("/v1/memory", json=body)).json()
+    assert len(added["ids"]) == 2
+    assert (await client.post("/v1/memory", json=body)).json()["reused_pages"] == 2
+    url = "/v1/memory/search"
+    q = {"query": "frobnicate", "limit": 1}
+    result = (await client.post(url, json=q)).json()["context"]
+    assert "async def frobnicate" in result and "pkg/thing.py" in result
+    assert "return num" not in result
+    result = (await client.post(url, json={**q, "kind": "page"})).json()["context"]
+    assert "return num + 100" in result
+    impl = (await client.post(url, json={**q, "kind": "implementation"})).json()
+    assert "return num + 100" in impl["context"]
+    for user in ("olga", "admin"):
+        r = await client.post(url, json=q, headers=services.keys[user])
+        assert "frobnicate" not in r.json()["context"]
+    assert (await client.post(url, json=q, headers={"Authorization": ""})).status_code == 401
+    for bad in ({"limit": 6}, {"max_chars": 10000}, {"query": " "}, {"team_id": "other"}):
+        assert (await client.post(url, json={**q, **bad})).status_code == 422
+    assert (await client.post("/v1/chat/completions", json=chat("hi"))).status_code == 403
+    assert (await client.get("/v1/models")).json()["data"] == []
+    assert not services.llama.requests and not services.muse.requests
+
+
+async def test_default_concurrency_applies_across_uploads(gateway):
+    import asyncio
+
+    from tests.test_compress import SlowLlama
+    client, services = gateway
+    services.llama = SlowLlama()
+    services.llama.model = "llama"
+    await asyncio.gather(*(client.post("/v1/memory", json={"text": "hello", "source": f"t{i}.md"})
+                           for i in range(4)))
+    assert services.llama.most == 1
+
+
+async def test_tool_route_override_respected(gateway):
+    client, services = gateway
+    body = chat("deploy", tools=[{"type": "function", "function": {"name": "test"}}])
+    r = await client.post("/v1/chat/completions", json=body,
+                          headers={**services.keys["admin"], "X-Gateway-Route": "local"})
+    assert r.headers["x-gateway-route"] == "local"
+    assert services.llama.requests and not services.muse.requests

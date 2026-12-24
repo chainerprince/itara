@@ -35,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-from memory.store import Memory, estimate_tokens
+from memory.store import Memory, estimate_tokens, source_path
 
 
 class Route(StrEnum):
@@ -103,9 +103,9 @@ SELF_CHECK = ("Is your answer above correct and supported by the team memory? "
               "Reply with only yes or no.")
 UNSURE = re.compile(r"\b(no (information|mention|record|details?)|not (mentioned|specified|provided|"
                     r"stated|given|clear)|does(n't| not) (say|mention|state|specify)|"
-                    r"(don't|do not|cannot|can't) (know|determine|tell)|unknown|unclear)\b", re.I)
+                    r"(don't|do not|cannot|can't) (know|determine|tell)|unknown|unclear)\b", re.IGNORECASE)
 CODE = re.compile(r"```|Traceback|\bdef |\bclass |\w+/\w+\.\w+")
-NUMBER_QUESTION = re.compile(r"^\s*(when|how (many|much|long|old)|what (year|date|time))\b", re.I)
+NUMBER_QUESTION = re.compile(r"^\s*(when|how (many|much|long|old)|what (year|date|time))\b", re.IGNORECASE)
 WORD = re.compile(r"[a-z0-9_./]{4,}")
 PATH = re.compile(r"[\w.-]+(?:/[\w.-]+)+\.\w+")
 COMPACT_OVERHEAD_TOKENS = 40  # the memory header and source labels
@@ -280,7 +280,7 @@ class LearnedGate:
 
 
 def is_code(memory: Memory) -> bool:
-    return "@" in (memory.source or "")  # code sources end in @<version>
+    return bool(memory.source and source_path(memory.source) != memory.source)
 
 
 def escalation_route(hits: list[Memory]) -> Route:

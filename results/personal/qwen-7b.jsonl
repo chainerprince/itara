@@ -1,0 +1,60 @@
+{"task": "Use principals to look up the identity for key asynchronously.", "mode": "baseline", "passed": true, "input": 489, "output": 6, "answer": "await principals.lookup(key)"}
+{"task": "Use principals to look up the identity for key asynchronously.", "mode": "none", "passed": false, "input": 138, "output": 7, "answer": "await principals.lookup_identity(key)"}
+{"task": "Use principals to look up the identity for key asynchronously.", "mode": "summary", "passed": true, "input": 316, "output": 6, "answer": "await principals.lookup(key)"}
+{"task": "Use principals to look up the identity for key asynchronously.", "mode": "page", "passed": true, "input": 455, "output": 6, "answer": "await principals.lookup(key)"}
+{"task": "Use principals to look up the identity for key asynchronously.", "mode": "implementation", "passed": true, "input": 455, "output": 6, "answer": "await principals.lookup(key)"}
+{"task": "Use principals to create an admin key for team and user asynchronously.", "mode": "baseline", "passed": true, "input": 493, "output": 12, "answer": "await principals.create(team, user, is_admin=True)"}
+{"task": "Use principals to create an admin key for team and user asynchronously.", "mode": "none", "passed": false, "input": 142, "output": 10, "answer": "await principals.create_admin_key(team, user)"}
+{"task": "Use principals to create an admin key for team and user asynchronously.", "mode": "summary", "passed": true, "input": 320, "output": 12, "answer": "await principals.create(team, user, is_admin=True)"}
+{"task": "Use principals to create an admin key for team and user asynchronously.", "mode": "page", "passed": true, "input": 459, "output": 12, "answer": "await principals.create(team, user, is_admin=True)"}
+{"task": "Use principals to create an admin key for team and user asynchronously.", "mode": "implementation", "passed": true, "input": 459, "output": 12, "answer": "await principals.create(team, user, is_admin=True)"}
+{"task": "Use ledger to calculate cost for prompt, completion and cached token counts.", "mode": "baseline", "passed": true, "input": 2246, "output": 9, "answer": "ledger.cost(prompt, completion, cached)"}
+{"task": "Use ledger to calculate cost for prompt, completion and cached token counts.", "mode": "none", "passed": false, "input": 145, "output": 10, "answer": "ledger.calculate_cost(prompt, completion, cached)"}
+{"task": "Use ledger to calculate cost for prompt, completion and cached token counts.", "mode": "summary", "passed": false, "input": 442, "output": 10, "answer": "await ledger.cost(prompt, completion, cached)"}
+{"task": "Use ledger to calculate cost for prompt, completion and cached token counts.", "mode": "page", "passed": true, "input": 583, "output": 9, "answer": "ledger.cost(prompt, completion, cached)"}
+{"task": "Use ledger to calculate cost for prompt, completion and cached token counts.", "mode": "implementation", "passed": true, "input": 723, "output": 9, "answer": "ledger.cost(prompt, completion, cached)"}
+{"task": "Use ledger to bound the output tokens in request body before sending it.", "mode": "baseline", "passed": false, "input": 2242, "output": 12, "answer": "await ledger.reserve(ledger.worst_case_cost(body))"}
+{"task": "Use ledger to bound the output tokens in request body before sending it.", "mode": "none", "passed": false, "input": 141, "output": 5, "answer": "ledger.bind(body)"}
+{"task": "Use ledger to bound the output tokens in request body before sending it.", "mode": "summary", "passed": false, "input": 380, "output": 7, "answer": "await ledger.limited(body)"}
+{"task": "Use ledger to bound the output tokens in request body before sending it.", "mode": "page", "passed": false, "input": 664, "output": 7, "answer": "await ledger.limited(body)"}
+{"task": "Use ledger to bound the output tokens in request body before sending it.", "mode": "implementation", "passed": false, "input": 745, "output": 7, "answer": "await ledger.limited(body)"}
+{"task": "Use store to asynchronously retrieve the raw pages behind summary IDs ids for scope.", "mode": "baseline", "passed": true, "input": 2786, "output": 8, "answer": "await store.pages(scope, ids)"}
+{"task": "Use store to asynchronously retrieve the raw pages behind summary IDs ids for scope.", "mode": "none", "passed": false, "input": 144, "output": 9, "answer": "await store.retrieve_pages(scope, ids)"}
+{"task": "Use store to asynchronously retrieve the raw pages behind summary IDs ids for scope.", "mode": "summary", "passed": true, "input": 383, "output": 8, "answer": "await store.pages(scope, ids)"}
+{"task": "Use store to asynchronously retrieve the raw pages behind summary IDs ids for scope.", "mode": "page", "passed": true, "input": 703, "output": 8, "answer": "await store.pages(scope, ids)"}
+{"task": "Use store to asynchronously retrieve the raw pages behind summary IDs ids for scope.", "mode": "implementation", "passed": true, "input": 613, "output": 8, "answer": "await store.pages(scope, ids)"}
+{"task": "Use store to asynchronously check if scope has a memory source named source.", "mode": "baseline", "passed": true, "input": 2785, "output": 9, "answer": "await store.has_source(scope, source)"}
+{"task": "Use store to asynchronously check if scope has a memory source named source.", "mode": "none", "passed": false, "input": 143, "output": 10, "answer": "await store.has_memory_source(scope, source)"}
+{"task": "Use store to asynchronously check if scope has a memory source named source.", "mode": "summary", "passed": true, "input": 360, "output": 9, "answer": "await store.has_source(scope, source)"}
+{"task": "Use store to asynchronously check if scope has a memory source named source.", "mode": "page", "passed": true, "input": 700, "output": 9, "answer": "await store.has_source(scope, source)"}
+{"task": "Use store to asynchronously check if scope has a memory source named source.", "mode": "implementation", "passed": true, "input": 581, "output": 9, "answer": "await store.has_source(scope, source)"}
+{"task": "Compute the KV cache scope key for scope and memories.", "mode": "baseline", "passed": false, "input": 779, "output": 43, "answer": "hashlib.sha256((scope.team_id + (\"\\0\" + scope.user_id if any(m.owner_id is not None for m in memories) else \"\")).encode()).hexdigest()[:32]"}
+{"task": "Compute the KV cache scope key for scope and memories.", "mode": "none", "passed": false, "input": 138, "output": 11, "answer": "f\"kv_cache_{scope}_{memories}\""}
+{"task": "Compute the KV cache scope key for scope and memories.", "mode": "summary", "passed": true, "input": 421, "output": 11, "answer": "```python\ncache_scope(scope, memories)\n```"}
+{"task": "Compute the KV cache scope key for scope and memories.", "mode": "page", "passed": false, "input": 555, "output": 43, "answer": "hashlib.sha256((scope.team_id + (\"\\0\" + scope.user_id if any(m.owner_id is not None for m in memories) else \"\")).encode()).hexdigest()[:32]"}
+{"task": "Compute the KV cache scope key for scope and memories.", "mode": "implementation", "passed": false, "input": 555, "output": 43, "answer": "hashlib.sha256((scope.team_id + (\"\\0\" + scope.user_id if any(m.owner_id is not None for m in memories) else \"\")).encode()).hexdigest()[:32]"}
+{"task": "Add memories to messages using the system message helper.", "mode": "baseline", "passed": true, "input": 778, "output": 7, "answer": "with_memory(messages, memories)"}
+{"task": "Add memories to messages using the system message helper.", "mode": "none", "passed": false, "input": 137, "output": 6, "answer": "messages.extend(memories)"}
+{"task": "Add memories to messages using the system message helper.", "mode": "summary", "passed": true, "input": 389, "output": 7, "answer": "with_memory(messages, memories)"}
+{"task": "Add memories to messages using the system message helper.", "mode": "page", "passed": false, "input": 736, "output": 13, "answer": "```python\nawait db.add_memory(messages, memories)\n```"}
+{"task": "Add memories to messages using the system message helper.", "mode": "implementation", "passed": true, "input": 739, "output": 11, "answer": "```python\nwith_memory(messages, memories)\n```"}
+{"task": "Get the deduplication hash of page from source.", "mode": "baseline", "passed": true, "input": 2161, "output": 7, "answer": "page_hash(source, page)"}
+{"task": "Get the deduplication hash of page from source.", "mode": "none", "passed": false, "input": 138, "output": 10, "answer": "source.get_deduplication_hash(page)"}
+{"task": "Get the deduplication hash of page from source.", "mode": "summary", "passed": false, "input": 354, "output": 8, "answer": "await page_hash(source, page)"}
+{"task": "Get the deduplication hash of page from source.", "mode": "page", "passed": true, "input": 631, "output": 7, "answer": "page_hash(source, page)"}
+{"task": "Get the deduplication hash of page from source.", "mode": "implementation", "passed": true, "input": 586, "output": 7, "answer": "page_hash(source, page)"}
+{"task": "Split text into memory pages with the default size.", "mode": "baseline", "passed": true, "input": 2158, "output": 5, "answer": "split_pages(text)"}
+{"task": "Split text into memory pages with the default size.", "mode": "none", "passed": false, "input": 135, "output": 7, "answer": "split_text_into_pages(text)"}
+{"task": "Split text into memory pages with the default size.", "mode": "summary", "passed": false, "input": 381, "output": 6, "answer": "await split_pages(text)"}
+{"task": "Split text into memory pages with the default size.", "mode": "page", "passed": true, "input": 611, "output": 5, "answer": "split_pages(text)"}
+{"task": "Split text into memory pages with the default size.", "mode": "implementation", "passed": true, "input": 677, "output": 5, "answer": "split_pages(text)"}
+{"task": "Send body to client for an asynchronous chat completion.", "mode": "baseline", "passed": true, "input": 836, "output": 6, "answer": "await client.chat(body)"}
+{"task": "Send body to client for an asynchronous chat completion.", "mode": "none", "passed": false, "input": 137, "output": 6, "answer": "await client.send(body)"}
+{"task": "Send body to client for an asynchronous chat completion.", "mode": "summary", "passed": true, "input": 414, "output": 6, "answer": "await client.chat(body)"}
+{"task": "Send body to client for an asynchronous chat completion.", "mode": "page", "passed": true, "input": 615, "output": 6, "answer": "await client.chat(body)"}
+{"task": "Send body to client for an asynchronous chat completion.", "mode": "implementation", "passed": true, "input": 615, "output": 6, "answer": "await client.chat(body)"}
+{"task": "Close the chat client named client asynchronously.", "mode": "baseline", "passed": true, "input": 832, "output": 5, "answer": "await client.close()"}
+{"task": "Close the chat client named client asynchronously.", "mode": "none", "passed": true, "input": 133, "output": 5, "answer": "await client.close()"}
+{"task": "Close the chat client named client asynchronously.", "mode": "summary", "passed": true, "input": 381, "output": 5, "answer": "await client.close()"}
+{"task": "Close the chat client named client asynchronously.", "mode": "page", "passed": true, "input": 535, "output": 5, "answer": "await client.close()"}
+{"task": "Close the chat client named client asynchronously.", "mode": "implementation", "passed": true, "input": 535, "output": 5, "answer": "await client.close()"}

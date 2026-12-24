@@ -25,3 +25,9 @@ dashboard/.vite/
 # Recording material and scratch pages stay local
 demo/
 output/
+
+# Local coding-agent launch settings contain machine-specific paths.
+/.codex/config.toml
+/.mcp.json
+
+/.claude/settings.local.json
